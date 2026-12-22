@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<fomod>
+  <Name>Tolmach</Name>
+  <Author>Tolmach</Author>
+  <Version>0.1.0</Version>
+  <Description>SKSE-плагин переводов. Установщик проверяет Address Library и SKSE Menu Framework. Prisma UI и Magelight UI необязательны.</Description>
+</fomod>

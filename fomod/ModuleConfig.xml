@@ -1,0 +1,116 @@
+<?xml version="1.0" encoding="utf-8"?>
+<config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://qconsulting.ca/fo3/ModConfig5.0.xsd">
+  <moduleName>Tolmach</moduleName>
+  <moduleImage path=""/>
+  <installSteps order="Explicit">
+    <installStep name="Проверка плагинов SKSE">
+      <optionalFileGroups order="Explicit">
+        <group name="Обязательные плагины" type="SelectAll">
+          <plugins>
+            <plugin name="Address Library для Skyrim 1.7.104">
+              <description>Нужен файл Data\SKSE\Plugins\versionlib-1-7-104-0.bin. Без Address Library Tolmach не загрузится.</description>
+              <typeDescriptor>
+                <dependencyType>
+                  <defaultType name="NotUsable"/>
+                  <patterns>
+                    <pattern>
+                      <dependencies>
+                        <fileDependency file="SKSE\Plugins\versionlib-1-7-104-0.bin" state="Active"/>
+                      </dependencies>
+                      <type name="Required"/>
+                    </pattern>
+                  </patterns>
+                </dependencyType>
+              </typeDescriptor>
+            </plugin>
+            <plugin name="SKSE Menu Framework">
+              <description>Нужен файл Data\SKSE\Plugins\SKSEMenuFramework.dll. Через него открываются настройки и окно Tolmach.</description>
+              <typeDescriptor>
+                <dependencyType>
+                  <defaultType name="NotUsable"/>
+                  <patterns>
+                    <pattern>
+                      <dependencies>
+                        <fileDependency file="SKSE\Plugins\SKSEMenuFramework.dll" state="Active"/>
+                      </dependencies>
+                      <type name="Required"/>
+                    </pattern>
+                  </patterns>
+                </dependencyType>
+              </typeDescriptor>
+            </plugin>
+          </plugins>
+        </group>
+        <group name="Необязательные плагины" type="SelectAny">
+          <plugins>
+            <plugin name="Prisma UI">
+              <description>Необязательно. Если есть Data\SKSE\Plugins\PrismaUI.dll, окно Tolmach открывается в Prisma UI. Prisma UI и Magelight UI одновременно не используются. Если нет ни Prisma UI, ни Magelight UI, переводы открываются в SKSE Menu Framework.</description>
+              <typeDescriptor>
+                <dependencyType>
+                  <defaultType name="Optional"/>
+                  <patterns>
+                    <pattern>
+                      <dependencies>
+                        <fileDependency file="SKSE\Plugins\PrismaUI.dll" state="Active"/>
+                      </dependencies>
+                      <type name="Recommended"/>
+                    </pattern>
+                  </patterns>
+                </dependencyType>
+              </typeDescriptor>
+            </plugin>
+            <plugin name="Magelight UI">
+              <description>Необязательно. Если Prisma UI нет, а есть Data\SKSE\Plugins\Magelight.dll, окно Tolmach открывается в Magelight. Если нет ни Prisma UI, ни Magelight UI, установка продолжается, а переводы открываются в SKSE Menu Framework.</description>
+              <typeDescriptor>
+                <dependencyType>
+                  <defaultType name="Optional"/>
+                  <patterns>
+                    <pattern>
+                      <dependencies>
+                        <fileDependency file="SKSE\Plugins\Magelight.dll" state="Active"/>
+                      </dependencies>
+                      <type name="Recommended"/>
+                    </pattern>
+                  </patterns>
+                </dependencyType>
+              </typeDescriptor>
+            </plugin>
+          </plugins>
+        </group>
+      </optionalFileGroups>
+    </installStep>
+    <installStep name="Установка Tolmach">
+      <optionalFileGroups order="Explicit">
+        <group name="Tolmach" type="SelectExactlyOne">
+          <plugins>
+            <plugin name="Установить Tolmach">
+              <description>Ставит Tolmach.dll, ATolmach.dll и страницы окна. Если нет Address Library или SKSE Menu Framework, этот вариант недоступен и установка не продолжается. Prisma UI и Magelight UI для установки не нужны.</description>
+              <files>
+                <file source="SKSE\Plugins\Tolmach.dll" destination="SKSE\Plugins\Tolmach.dll"/>
+                <file source="SKSE\Plugins\ATolmach.dll" destination="SKSE\Plugins\ATolmach.dll"/>
+                <file source="SKSE\Plugins\ATolmach_preload.txt" destination="SKSE\Plugins\ATolmach_preload.txt"/>
+                <folder source="Magelight\Tolmach" destination="Magelight\Tolmach"/>
+                <folder source="PrismaUI\views\Tolmach" destination="PrismaUI\views\Tolmach"/>
+                <file source="README.md" destination="SKSE\Plugins\Tolmach\README.md"/>
+              </files>
+              <typeDescriptor>
+                <dependencyType>
+                  <defaultType name="NotUsable"/>
+                  <patterns>
+                    <pattern>
+                      <dependencies operator="And">
+                        <fileDependency file="SKSE\Plugins\versionlib-1-7-104-0.bin" state="Active"/>
+                        <fileDependency file="SKSE\Plugins\SKSEMenuFramework.dll" state="Active"/>
+                      </dependencies>
+                      <type name="Required"/>
+                    </pattern>
+                  </patterns>
+                </dependencyType>
+              </typeDescriptor>
+            </plugin>
+          </plugins>
+        </group>
+      </optionalFileGroups>
+    </installStep>
+  </installSteps>
+</config>

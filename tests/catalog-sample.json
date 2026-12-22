@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "packages": [
+    {
+      "id": "sample-ru",
+      "name": "Пример перевода",
+      "author": "Tolmach",
+      "language": "ru",
+      "targetPlugins": ["SkyUI_SE.esp"],
+      "version": "1.0.0",
+      "downloadUrl": "https://example.invalid/sample-ru.json",
+      "size": 128,
+      "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+      "minTolmach": "0.1.0"
+    }
+  ]
+}

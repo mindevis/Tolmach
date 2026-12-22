@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "id": "sample-ru",
+  "name": "Пример перевода",
+  "author": "Tolmach",
+  "language": "ru",
+  "version": "1.0.0",
+  "minTolmach": "0.1.0",
+  "targetPlugin": "SkyUI_SE.esp",
+  "entries": [
+    {
+      "ownerPlugin": "SkyUI_SE.esp",
+      "localFormId": "000800",
+      "targetPlugin": "SkyUI_SE.esp",
+      "recordType": "WEAP",
+      "field": "FULL",
+      "index": 0,
+      "source": "Steel Sword",
+      "translation": "Стальной меч"
+    }
+  ]
+}

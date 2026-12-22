@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<SSTXMLRessources>
+  <Params>
+    <Addon>SkyUI_SE.esp</Addon>
+    <Source>english</Source>
+    <Dest>russian</Dest>
+    <Version>2</Version>
+  </Params>
+  <Content>
+    <String List="0">
+      <EDID>SkyUIWeapon</EDID>
+      <REC>WEAP:FULL</REC>
+      <Source>Steel Sword</Source>
+      <Dest>Стальной меч</Dest>
+    </String>
+    <String List="0">
+      <EDID>[00000801]</EDID>
+      <REC id="1">INFO:NAM1</REC>
+      <Source>Hello there</Source>
+      <Dest>Здравствуйте</Dest>
+    </String>
+  </Content>
+</SSTXMLRessources>

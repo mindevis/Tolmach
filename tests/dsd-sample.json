@@ -1,0 +1,14 @@
+[
+  {
+    "form_id": "0x000800|SkyUI_SE.esp",
+    "type": "WEAP FULL",
+    "string": "Стальной меч",
+    "original": "Steel Sword"
+  },
+  {
+    "form_id": "000801|SkyUI_SE.esp",
+    "type": "INFO NAM1",
+    "index": 1,
+    "string": "Это проверка перевода DSD для окна Tolmach."
+  }
+]

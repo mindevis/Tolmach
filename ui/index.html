@@ -1,0 +1,496 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <title>Tolmach</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --ink-50: #f3f3f3;
+      --ink-100: #e5e5e5;
+      --ink-200: #cecece;
+      --ink-300: #b1b1b1;
+      --ink-400: #969696;
+      --ink-500: #868686;
+      --ink-600: #606060;
+      --ink-700: #3d3d3d;
+      --ink-800: #2b2b2b;
+      --ink-900: #1c1c1c;
+      --ink-950: #111111;
+      --copper-200: #e2c4a8;
+      --copper-300: #e6b58c;
+      --copper-400: #d89965;
+      --sidebar: #181818;
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; }
+    body {
+      font: 14px/1.5 "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+      background: var(--ink-950);
+      color: var(--ink-50);
+      cursor: default;
+    }
+    button { font: inherit; cursor: pointer; }
+    button:focus-visible { outline: 2px solid var(--copper-300); outline-offset: 3px; }
+    .shell {
+      height: 100%;
+      display: grid;
+      grid-template-columns: 240px minmax(0, 1fr);
+      grid-template-rows: 68px minmax(0, 1fr) 44px;
+      background: var(--ink-950);
+    }
+    .sidebar {
+      grid-column: 1;
+      grid-row: 1 / -1;
+      display: flex;
+      flex-direction: column;
+      border-right: 1px solid var(--ink-800);
+      background: var(--sidebar);
+    }
+    .brand { display: flex; align-items: center; gap: 10px; height: 68px; padding: 12px 16px; }
+    .mark {
+      width: 32px; height: 32px; border-radius: 8px;
+      display: grid; place-items: center;
+      background: rgb(216 153 101 / 11%);
+      color: var(--copper-300);
+      font-weight: 650;
+    }
+    .brand strong { display: block; font-size: 19px; font-weight: 650; letter-spacing: -.5px; }
+    .brand small { display: block; margin-top: 1px; color: var(--ink-400); font-size: 11px; }
+    .nav { flex: 1; padding: 12px 10px 0; }
+    .nav-label { margin: 0 10px 6px; font-size: 11px; font-weight: 600; color: var(--ink-500); }
+    .nav button {
+      display: flex; align-items: center; width: 100%; min-height: 39px;
+      margin: 3px 0; padding: 8px 10px; border: 0; border-radius: 6px;
+      background: transparent; color: var(--ink-300); text-align: left; font-size: 13px;
+    }
+    .nav button:hover { background: var(--ink-800); color: var(--ink-50); }
+    .nav button[aria-current="page"] {
+      color: var(--copper-200);
+      background: rgb(216 153 101 / 11%);
+      box-shadow: inset 2px 0 var(--copper-400);
+    }
+    .topbar {
+      grid-column: 2; grid-row: 1;
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 0 20px; border-bottom: 1px solid var(--ink-800);
+    }
+    .topbar h1 { margin: 0; font-size: 23px; font-weight: 600; letter-spacing: -.45px; }
+    .topbar p { margin: 2px 0 0; color: var(--ink-400); font-size: 12px; }
+    .main { grid-column: 2; grid-row: 2; min-height: 0; overflow: auto; }
+    .toolbar {
+      display: flex; align-items: center; gap: 8px;
+      min-height: 58px; padding: 10px 18px; border-bottom: 1px solid var(--ink-800);
+      color: var(--ink-400); font-size: 12px;
+    }
+    .row {
+      display: grid;
+      grid-template-columns: 44px minmax(0, 1fr) auto;
+      gap: 12px; align-items: center;
+      width: 100%; min-height: 66px; padding: 10px 18px;
+      border-bottom: 1px solid var(--ink-800);
+    }
+    .icon {
+      width: 44px; height: 44px; border-radius: 6px; object-fit: cover;
+      background: var(--ink-800); border: 1px solid var(--ink-700);
+    }
+    .icon-fallback {
+      display: grid; place-items: center;
+      color: var(--copper-300); font-weight: 650; font-size: 16px;
+    }
+    .row:hover { background: color-mix(in srgb, var(--ink-800) 70%, transparent); }
+    .row[data-selected="true"] { background: var(--ink-900); box-shadow: inset 2px 0 0 var(--copper-400); }
+    .title { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-weight: 500; }
+    .flags { display: inline-flex; align-items: center; gap: 4px; }
+    .flag {
+      width: 18px; height: 12px; border-radius: 2px; border: 1px solid var(--ink-700);
+      display: inline-block; overflow: hidden; flex: 0 0 auto;
+    }
+    .flag svg { display: block; width: 18px; height: 12px; }
+    .flag-code {
+      min-width: 18px; height: 12px; padding: 0 3px; border-radius: 2px;
+      border: 1px solid var(--ink-700); color: var(--ink-200); font-size: 9px; line-height: 11px;
+    }
+    .meta { display: block; margin-top: 2px; color: var(--ink-400); font-size: 12px; }
+    .state { color: var(--ink-200); font-size: 12px; }
+    .actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+    .choices { display: grid; gap: 8px; margin-top: 8px; }
+    .choice {
+      display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: center;
+      padding: 8px 10px; border: 1px solid var(--ink-800); border-radius: 6px; background: var(--ink-900);
+    }
+    .choice[data-selected="true"] { box-shadow: inset 2px 0 0 var(--copper-400); }
+    .btn {
+      min-height: 32px; padding: 6px 10px; border-radius: 6px; border: 1px solid transparent;
+      font-size: 13px;
+    }
+    .btn-primary { background: var(--copper-400); color: var(--ink-950); }
+    .btn-primary:hover { background: var(--copper-300); }
+    .btn-neutral { background: var(--ink-900); color: var(--ink-100); border-color: var(--ink-700); }
+    .btn-neutral:hover { background: var(--ink-800); color: var(--ink-50); }
+    .empty { padding: 36px 20px; color: var(--ink-300); text-align: center; font-size: 13px; }
+    .note { margin: 0; padding: 16px 18px; color: var(--ink-300); }
+    .statusbar {
+      grid-column: 2; grid-row: 3;
+      display: flex; align-items: center; gap: 10px;
+      padding: 0 16px; border-top: 1px solid var(--ink-800);
+      background: var(--sidebar); color: var(--ink-400); font-size: 11px;
+    }
+    .dot { width: 6px; height: 6px; border-radius: 50%; background: #76bba3; flex-shrink: 0; }
+    #status { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="mark">Т</div>
+        <span><strong>Tolmach</strong><small>Переводы модов</small></span>
+      </div>
+      <nav class="nav" aria-label="Разделы">
+        <p class="nav-label">Переводы</p>
+        <button type="button" data-section="mods" aria-current="page">Моды</button>
+        <button type="button" data-section="installed">Установленные переводы</button>
+        <button type="button" data-section="downloads">Каталог локализаций</button>
+        <button type="button" data-section="diagnostics">Диагностика</button>
+      </nav>
+    </aside>
+    <header class="topbar">
+      <div>
+        <h1 id="heading">Моды</h1>
+        <p id="lead">У каждого мода своя папка. Можно положить несколько переводов и подключить один.</p>
+      </div>
+      <button type="button" class="btn btn-neutral" id="close">Закрыть</button>
+    </header>
+    <main class="main" id="main"></main>
+    <footer class="statusbar">
+      <span class="dot" aria-hidden="true"></span>
+      <span id="status">Ожидание данных плагина.</span>
+    </footer>
+  </div>
+  <script>
+    const titles = {
+      mods: ["Моды", "У каждого мода своя папка. Можно положить несколько переводов и подключить один."],
+      installed: ["Установленные переводы", "Включённые пакеты применяются в уже запущенной игре."],
+      downloads: ["Каталог локализаций", "Сетевой каталог и переводы на диске. Скачанный перевод сам не включается."],
+      diagnostics: ["Диагностика", "Состояние плагина и локальных пакетов."]
+    };
+    let section = "mods";
+    let snapshot = { status: "", packages: [], mods: [] };
+
+    function send(command) {
+      if (window.magelight && window.magelight.send) window.magelight.send("tolmach", command);
+      else if (window.tolmach) window.tolmach(command);
+    }
+    function escapeHtml(text) {
+      return String(text).replace(/[&<>"']/g, function (ch) {
+        return ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch];
+      });
+    }
+    function packagesForSection() {
+      const items = snapshot.packages || [];
+      if (section === "installed") return items.filter(function (item) { return item.enabled; });
+      return items;
+    }
+    function packageById(id) {
+      return (snapshot.packages || []).find(function (item) { return item.id === id; });
+    }
+    function packagesForMod(mod) {
+      return (mod.packageIds || []).map(packageById).filter(Boolean);
+    }
+    function translationState(item) {
+      if (item.format === "dsd" && snapshot.dsd) return "Применяет DSD";
+      return item.enabled ? "Подключён" : "Выключен";
+    }
+    function choiceNode(item) {
+      const choice = document.createElement("div");
+      choice.className = "choice";
+      choice.dataset.selected = item.enabled ? "true" : "false";
+      const text = document.createElement("div");
+      const title = document.createElement("span");
+      title.className = "title";
+      title.append(document.createTextNode(item.name), flagsNode([item.language], "translation"));
+      const meta = document.createElement("span");
+      meta.className = "meta";
+      meta.textContent = (item.format === "dsd" ? "DSD. " : item.format === "xtranslator" ? "xTranslator. " : "") +
+        "Язык: " + (languageNames[languageCode(item.language)] || item.language || "не определён") +
+        ". Строк: " + item.entries + ". " + translationState(item);
+      text.append(title, meta);
+      const actions = document.createElement("div");
+      actions.className = "actions";
+      const apply = document.createElement("button");
+      apply.className = "btn btn-primary";
+      apply.textContent = item.enabled ? "Подключить снова" : "Подключить";
+      apply.onclick = function () { send("apply:" + item.id); };
+      actions.append(apply);
+      if (item.enabled && !(item.format === "dsd" && snapshot.dsd)) {
+        const disable = document.createElement("button");
+        disable.className = "btn btn-neutral";
+        disable.textContent = "Отключить";
+        disable.onclick = function () { send("disable:" + item.id); };
+        actions.append(disable);
+      }
+      choice.append(text, actions);
+      return choice;
+    }
+    const languageNames = {
+      en: "английский", fr: "французский", de: "немецкий", it: "итальянский", es: "испанский",
+      pl: "польский", cs: "чешский", ru: "русский", ja: "японский", zh: "китайский",
+      ko: "корейский", pt: "португальский", uk: "украинский", tr: "турецкий"
+    };
+    const flagSvg = {
+      en: "<svg viewBox='0 0 18 12'><rect width='18' height='12' fill='#012169'/><path d='M0 0 L18 12 M18 0 L0 12' stroke='#fff' stroke-width='2'/><path d='M0 0 L18 12 M18 0 L0 12' stroke='#C8102E' stroke-width='1'/><path d='M9 0 V12 M0 6 H18' stroke='#fff' stroke-width='3'/><path d='M9 0 V12 M0 6 H18' stroke='#C8102E' stroke-width='1.6'/></svg>",
+      fr: "<svg viewBox='0 0 18 12'><rect width='6' height='12' fill='#0055A4'/><rect x='6' width='6' height='12' fill='#fff'/><rect x='12' width='6' height='12' fill='#EF4135'/></svg>",
+      de: "<svg viewBox='0 0 18 12'><rect width='18' height='4' fill='#000'/><rect y='4' width='18' height='4' fill='#D00'/><rect y='8' width='18' height='4' fill='#FFCE00'/></svg>",
+      it: "<svg viewBox='0 0 18 12'><rect width='6' height='12' fill='#009246'/><rect x='6' width='6' height='12' fill='#fff'/><rect x='12' width='6' height='12' fill='#CE2B37'/></svg>",
+      es: "<svg viewBox='0 0 18 12'><rect width='18' height='12' fill='#AA151B'/><rect y='3' width='18' height='6' fill='#F1BF00'/></svg>",
+      pl: "<svg viewBox='0 0 18 12'><rect width='18' height='6' fill='#fff'/><rect y='6' width='18' height='6' fill='#DC143C'/></svg>",
+      cs: "<svg viewBox='0 0 18 12'><rect width='18' height='6' fill='#fff'/><rect y='6' width='18' height='6' fill='#D7141A'/><path d='M0 0 L8 6 L0 12 Z' fill='#11457E'/></svg>",
+      ru: "<svg viewBox='0 0 18 12'><rect width='18' height='4' fill='#fff'/><rect y='4' width='18' height='4' fill='#0039A6'/><rect y='8' width='18' height='4' fill='#D52B1E'/></svg>",
+      ja: "<svg viewBox='0 0 18 12'><rect width='18' height='12' fill='#fff'/><circle cx='9' cy='6' r='3.2' fill='#BC002D'/></svg>",
+      zh: "<svg viewBox='0 0 18 12'><rect width='18' height='12' fill='#DE2910'/><path d='M3 2.2 l.5 1.5 h1.6 l-1.3.9 .5 1.5 -1.3-.9 -1.3.9 .5-1.5 -1.3-.9 h1.6z' fill='#FFDE00'/></svg>",
+      ko: "<svg viewBox='0 0 18 12'><rect width='18' height='12' fill='#fff'/><circle cx='9' cy='6' r='3' fill='#CD2E3A'/><path d='M6 6 a3 3 0 0 0 6 0' fill='#0047A0'/></svg>",
+      pt: "<svg viewBox='0 0 18 12'><rect width='7' height='12' fill='#006600'/><rect x='7' width='11' height='12' fill='#FF0000'/><circle cx='7' cy='6' r='2' fill='#FFCC00'/></svg>",
+      uk: "<svg viewBox='0 0 18 12'><rect width='18' height='6' fill='#0057B7'/><rect y='6' width='18' height='6' fill='#FFD700'/></svg>",
+      tr: "<svg viewBox='0 0 18 12'><rect width='18' height='12' fill='#E30A17'/><circle cx='7' cy='6' r='3' fill='#fff'/><circle cx='8' cy='6' r='2.3' fill='#E30A17'/></svg>"
+    };
+    function languageCode(value) {
+      const raw = String(value || "").toLowerCase();
+      const names = {
+        english: "en", french: "fr", german: "de", italian: "it", spanish: "es", polish: "pl",
+        czech: "cs", russian: "ru", japanese: "ja", chinese: "zh", korean: "ko", portuguese: "pt",
+        ukrainian: "uk", turkish: "tr"
+      };
+      return names[raw] || raw;
+    }
+    function flagNode(code, kind) {
+      const normalized = languageCode(code);
+      const node = document.createElement("span");
+      const label = (kind === "translation" ? "Перевод: " : "Язык мода: ") + (languageNames[normalized] || normalized);
+      node.title = label;
+      node.setAttribute("aria-label", label);
+      if (flagSvg[normalized]) {
+        node.className = "flag";
+        node.innerHTML = flagSvg[normalized];
+      } else {
+        node.className = "flag-code";
+        node.textContent = normalized || "?";
+      }
+      return node;
+    }
+    function flagsNode(codes, kind) {
+      const wrap = document.createElement("span");
+      wrap.className = "flags";
+      (codes || []).forEach(function (code) { wrap.append(flagNode(code, kind)); });
+      return wrap;
+    }
+    function iconNode(mod) {
+      if (mod.icon) {
+        const img = document.createElement("img");
+        img.className = "icon";
+        img.alt = "";
+        img.src = mod.icon;
+        img.onerror = function () {
+          const fallback = document.createElement("div");
+          fallback.className = "icon icon-fallback";
+          fallback.textContent = (mod.name || "?").slice(0, 1);
+          img.replaceWith(fallback);
+        };
+        return img;
+      }
+      const fallback = document.createElement("div");
+      fallback.className = "icon icon-fallback";
+      fallback.textContent = (mod.name || "?").slice(0, 1);
+      return fallback;
+    }
+    function render() {
+      document.getElementById("heading").textContent = titles[section][0];
+      document.getElementById("lead").textContent = titles[section][1];
+      document.getElementById("status").textContent = snapshot.status || "Ожидание данных плагина.";
+      document.querySelectorAll(".nav button").forEach(function (button) {
+        if (button.dataset.section === section) button.setAttribute("aria-current", "page");
+        else button.removeAttribute("aria-current");
+      });
+      const main = document.getElementById("main");
+      if (section === "downloads") {
+        const remote = snapshot.catalog || [];
+        const items = snapshot.packages || [];
+        main.innerHTML = "<div class='toolbar'><button type='button' class='btn btn-neutral' id='refresh-catalog'>Обновить каталог</button> " +
+          escapeHtml(snapshot.catalogStatus || "Каталог ещё не загружался.") + "</div>";
+        document.getElementById("refresh-catalog").onclick = function () { send("refresh"); };
+        if (!remote.length && !items.length) {
+          const empty = document.createElement("div");
+          empty.className = "empty";
+          empty.textContent = "В каталоге локализаций пока нет переводов.";
+          main.append(empty);
+          return;
+        }
+        remote.forEach(function (item) {
+          const row = document.createElement("div");
+          row.className = "row";
+          const text = document.createElement("div");
+          const title = document.createElement("span");
+          title.className = "title";
+          title.append(document.createTextNode(item.name), flagsNode([item.language], "translation"));
+          const meta = document.createElement("span");
+          meta.className = "meta";
+          meta.textContent = "Каталог. Язык: " + (languageNames[languageCode(item.language)] || item.language || "не определён") +
+            ". Версия: " + item.version + ". Плагин: " + (item.target || "не указан") + ".";
+          const state = document.createElement("span");
+          state.className = "state";
+          state.textContent = "Не скачан";
+          text.append(title, meta, state);
+          const actions = document.createElement("div");
+          actions.className = "actions";
+          const download = document.createElement("button");
+          download.className = "btn btn-primary";
+          download.textContent = "Скачать";
+          download.onclick = function () { send("download:" + item.id); };
+          actions.append(download);
+          const spacer = document.createElement("div");
+          spacer.className = "icon icon-fallback";
+          spacer.textContent = (item.name || "?").slice(0, 1);
+          row.append(spacer, text, actions);
+          main.append(row);
+        });
+        items.forEach(function (item) {
+          const row = document.createElement("div");
+          row.className = "row";
+          row.dataset.selected = item.enabled ? "true" : "false";
+          const text = document.createElement("div");
+          const title = document.createElement("span");
+          title.className = "title";
+          title.append(document.createTextNode(item.name), flagsNode([item.language], "translation"));
+          const meta = document.createElement("span");
+          meta.className = "meta";
+          meta.textContent = (item.format === "dsd" ? "DSD. " : item.format === "xtranslator" ? "xTranslator. " : "") + "Язык: " +
+            (languageNames[languageCode(item.language)] || item.language || "не определён") +
+            ". Версия: " + item.version + ". Строк: " + item.entries + ".";
+          const state = document.createElement("span");
+          state.className = "state";
+          state.textContent = translationState(item);
+          text.append(title, meta, state);
+          const actions = document.createElement("div");
+          actions.className = "actions";
+          const apply = document.createElement("button");
+          apply.className = "btn btn-primary";
+          apply.textContent = item.enabled ? "Подключить снова" : "Подключить";
+          apply.onclick = function () { send("apply:" + item.id); };
+          actions.append(apply);
+          const spacer = document.createElement("div");
+          spacer.className = "icon icon-fallback";
+          spacer.textContent = (item.name || "?").slice(0, 1);
+          row.append(spacer, text, actions);
+          main.append(row);
+        });
+        return;
+      }
+      if (section === "diagnostics") {
+        const items = snapshot.packages || [];
+        const enabled = items.filter(function (item) { return item.enabled; }).length;
+        main.innerHTML = "<p class='note'>" + escapeHtml(snapshot.status || "Данных плагина ещё нет.") +
+          "</p><p class='note'>Локальных пакетов: " + items.length + ". Включено: " + enabled +
+          ". Перезапуск игры для применения не нужен. DSD: " +
+          (snapshot.dsd ? "загружен, его файлы применяет Dynamic String Distributor." : "не загружен, файлы DSD применяет Tolmach.") +
+          "</p>";
+        return;
+      }
+      if (section === "mods") {
+        const mods = snapshot.mods || [];
+        if (!mods.length) {
+          main.innerHTML = "<div class='empty'>Моды с плагинами ESP, ESM или ESL не найдены.</div>";
+          return;
+        }
+        main.innerHTML = "<div class='toolbar'>Модов: " + mods.length + "</div>";
+        mods.forEach(function (mod) {
+          const packs = packagesForMod(mod);
+          const connected = packs.find(function (item) { return item.enabled; });
+          const row = document.createElement("div");
+          row.className = "row";
+          row.style.alignItems = "start";
+          row.dataset.selected = connected ? "true" : "false";
+          const text = document.createElement("div");
+          const title = document.createElement("span");
+          title.className = "title";
+          title.append(document.createTextNode(mod.name), flagsNode(mod.languages, "mod"));
+          const metaNode = document.createElement("span");
+          metaNode.className = "meta";
+          metaNode.textContent = "Версия мода: " + (mod.version || "нет") + ". Папка: SKSE/Plugins/Tolmach/mods/" +
+            (mod.folder || mod.name) + ". Переводов: " + packs.length + ".";
+          const stateNode = document.createElement("span");
+          stateNode.className = "state";
+          stateNode.textContent = connected ? ("Подключён: " + connected.name) : (packs.length ? "Перевод не подключён" : "Перевода нет");
+          const choices = document.createElement("div");
+          choices.className = "choices";
+          packs.forEach(function (item) { choices.append(choiceNode(item)); });
+          text.append(title, metaNode, stateNode, choices);
+          row.append(iconNode(mod), text, document.createElement("div"));
+          main.append(row);
+        });
+        return;
+      }
+      const items = packagesForSection();
+      if (!items.length) {
+        main.innerHTML = "<div class='empty'>Включённых переводов нет.</div>";
+        return;
+      }
+      main.innerHTML = "<div class='toolbar'>Пакетов: " + items.length + "</div>";
+      items.forEach(function (item) {
+        const row = document.createElement("div");
+        row.className = "row";
+        row.dataset.selected = item.enabled ? "true" : "false";
+        const state = translationState(item);
+        const text = document.createElement("div");
+        const title = document.createElement("span");
+        title.className = "title";
+        title.append(document.createTextNode(item.name), flagsNode([item.language], "translation"));
+        const meta = document.createElement("span");
+        meta.className = "meta";
+        meta.textContent = (item.format === "dsd" ? "DSD. " : item.format === "xtranslator" ? "xTranslator. " : "") + "Язык: " +
+          (languageNames[languageCode(item.language)] || item.language || "не определён") +
+          ". Версия: " + item.version + ". Строк: " + item.entries + ".";
+        const stateNode = document.createElement("span");
+        stateNode.className = "state";
+        stateNode.textContent = item.format === "dsd" && snapshot.dsd ? "Применяет DSD" : state;
+        text.append(title, meta, stateNode);
+        const actions = document.createElement("div");
+        actions.className = "actions";
+        const apply = document.createElement("button");
+        apply.className = "btn btn-primary";
+        apply.textContent = item.enabled ? "Подключить снова" : "Подключить";
+        apply.onclick = function () { send("apply:" + item.id); };
+        const disable = document.createElement("button");
+        disable.className = "btn btn-neutral";
+        disable.textContent = "Отключить перевод";
+        disable.onclick = function () { send("disable:" + item.id); };
+        actions.append(apply, disable);
+        if (item.format !== "dsd" && !item.external) {
+          const remove = document.createElement("button");
+          remove.className = "btn btn-neutral";
+          remove.textContent = "Удалить локальный пакет";
+          remove.onclick = function () { send("delete:" + item.id); };
+          actions.append(remove);
+        }
+        const spacer = document.createElement("div");
+        spacer.className = "icon icon-fallback";
+        spacer.textContent = (item.name || "?").slice(0, 1);
+        row.append(spacer, text, actions);
+        main.append(row);
+      });
+    }
+    document.querySelectorAll(".nav button").forEach(function (button) {
+      button.onclick = function () { section = button.dataset.section; render(); };
+    });
+    document.getElementById("close").onclick = function () { send("close"); };
+    document.addEventListener("keydown", function (event) {
+      if (event.key === "Escape") send("close");
+    });
+    window.tolmachShow = function (data) {
+      snapshot = data || { status: "", packages: [], mods: [] };
+      render();
+    };
+    render();
+    send("snapshot");
+  </script>
+</body>
+</html>

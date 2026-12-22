@@ -1,0 +1,13 @@
+/build/
+/build-static/
+/dist/
+/extern/
+/vcpkg_installed/
+/tmp/
+*.obj
+*.dll
+*.exe
+*.exp
+*.lib
+*.pdb
+*.zip
