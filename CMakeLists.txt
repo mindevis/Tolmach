@@ -20,6 +20,7 @@ add_library(tolmach_core STATIC
     src/core/Hash.cpp
     src/core/Catalog.cpp
     src/core/ModMeta.cpp
+    src/core/FileRead.cpp
 )
 target_include_directories(tolmach_core PUBLIC src)
 target_compile_features(tolmach_core PUBLIC cxx_std_23)

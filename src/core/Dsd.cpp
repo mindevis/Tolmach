@@ -1,5 +1,8 @@
 #include "core/Package.hpp"
 
+#include "core/FileRead.hpp"
+#include "core/JsonNest.hpp"
+
 #include <cctype>
 #include <fstream>
 #include <sstream>
@@ -94,6 +97,10 @@ private:
     }
 
     bool Object(Json& out, std::string& error) {
+        JsonNest nest(depth_, error);
+        if (!nest.ok) {
+            return false;
+        }
         out.kind = Json::Kind::Object;
         ++pos_;
         Skip();
@@ -135,6 +142,10 @@ private:
     }
 
     bool Array(Json& out, std::string& error) {
+        JsonNest nest(depth_, error);
+        if (!nest.ok) {
+            return false;
+        }
         out.kind = Json::Kind::Array;
         ++pos_;
         Skip();
@@ -263,6 +274,7 @@ private:
 
     std::string text_;
     std::size_t pos_ = 0;
+    int depth_ = 0;
 };
 
 bool ParseFormId(const std::string& text, std::uint32_t& raw, std::string& plugin, std::string& error) {
@@ -301,14 +313,16 @@ bool SplitType(const std::string& type, std::string& recordType, std::string& fi
 }
 
 std::string ReadFile(const std::wstring& path, std::string& error) {
-    std::ifstream in(path, std::ios::binary);
-    if (!in) {
-        error = "не удалось открыть файл DSD";
+    std::string text;
+    if (!ReadFileLimited(path, kMaxPackageBytes, text, error)) {
+        if (error == "не удалось открыть файл") {
+            error = "не удалось открыть файл DSD";
+        } else if (error == "файл больше допустимого размера") {
+            error = "файл DSD больше 32 МБ";
+        }
         return {};
     }
-    std::ostringstream buffer;
-    buffer << in.rdbuf();
-    return buffer.str();
+    return text;
 }
 
 }  // namespace

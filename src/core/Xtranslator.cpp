@@ -1,5 +1,7 @@
 #include "core/Package.hpp"
 
+#include "core/FileRead.hpp"
+
 #include <Windows.h>
 
 #include <cctype>
@@ -14,14 +16,16 @@ namespace tolmach {
 namespace {
 
 std::string ReadAll(const std::wstring& path, std::string& error) {
-    std::ifstream in(path, std::ios::binary);
-    if (!in) {
-        error = "не удалось открыть файл xTranslator";
+    std::string text;
+    if (!ReadFileLimited(path, kMaxPackageBytes, text, error)) {
+        if (error == "не удалось открыть файл") {
+            error = "не удалось открыть файл xTranslator";
+        } else if (error == "файл больше допустимого размера") {
+            error = "файл xTranslator больше 32 МБ";
+        }
         return {};
     }
-    std::ostringstream buffer;
-    buffer << in.rdbuf();
-    return buffer.str();
+    return text;
 }
 
 std::string DecodeXml(std::string text) {

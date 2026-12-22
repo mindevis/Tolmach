@@ -1,5 +1,6 @@
 #include "core/Catalog.hpp"
 
+#include "core/JsonNest.hpp"
 #include "core/Package.hpp"
 
 #include <cctype>
@@ -91,6 +92,10 @@ private:
     }
 
     bool Object(Json& out, std::string& error) {
+        JsonNest nest(depth_, error);
+        if (!nest.ok) {
+            return false;
+        }
         out.kind = Json::Kind::Object;
         ++pos_;
         Skip();
@@ -132,6 +137,10 @@ private:
     }
 
     bool Array(Json& out, std::string& error) {
+        JsonNest nest(depth_, error);
+        if (!nest.ok) {
+            return false;
+        }
         out.kind = Json::Kind::Array;
         ++pos_;
         Skip();
@@ -216,6 +225,7 @@ private:
 
     std::string text_;
     std::size_t pos_ = 0;
+    int depth_ = 0;
 };
 
 bool ReadText(const Json& object, const char* key, std::string& out, bool required, std::string& error) {

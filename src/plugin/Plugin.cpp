@@ -5,6 +5,7 @@
 #include "MagelightUI_Mod.h"
 #include "PrismaUI_API.h"
 #include "SKSEMenuFramework.h"
+#include "core/FileRead.hpp"
 #include "core/ModMeta.hpp"
 #include "core/Package.hpp"
 #include "plugin/Catalog.hpp"
@@ -37,6 +38,7 @@
 #include <string>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace {
@@ -49,12 +51,14 @@ struct AppliedString {
     std::string original;
     std::string translation;
     bool byQuestIndex = false;
+    std::string packageId;
 };
 
 struct HookText {
     RE::FormID formId = 0;
     std::string source;
     std::string translation;
+    std::string packageId;
 };
 
 struct Runtime {
@@ -67,6 +71,10 @@ struct Runtime {
     std::vector<HookText> descriptions;
     std::vector<HookText> journals;
     std::vector<HookText> prompts;
+    std::unordered_map<RE::FormID, std::vector<HookText>> descriptionMap;
+    std::unordered_map<RE::FormID, std::vector<HookText>> journalMap;
+    std::unordered_map<RE::FormID, std::vector<HookText>> promptMap;
+    std::unordered_map<std::string, std::string> claimed;
     tolmach::RemoteCatalog catalog;
     std::string status = "Tolmach ещё не применял перевод.";
     std::string diagnostics;
@@ -74,12 +82,20 @@ struct Runtime {
 };
 
 Runtime g_runtime;
+const tolmach::Package* FindPackage(const std::string& id);
+void StartLocalScan(bool applyAfter);
+void QueueMenuCommand(const std::string& command);
 MAGELIGHT_API::MagelightMod g_magelight;
 MAGELIGHT_API::ViewId g_view = 0;
 PRISMA_UI_API::IVPrismaUI1* g_prisma = nullptr;
 PrismaView g_prismaView = 0;
 bool g_prismaDomReady = false;
 bool g_usePrisma = false;
+std::atomic<bool> g_scanBusy{false};
+std::atomic<bool> g_scanPending{false};
+std::atomic<bool> g_applyAfterScan{false};
+std::string g_applyPackageId;
+std::string g_bootDiagnostics;
 
 std::filesystem::path ModuleDir() {
     HMODULE module = nullptr;
@@ -250,11 +266,11 @@ std::string SafeFolderName(std::string name) {
     return cleaned;
 }
 
-void EnsureModFolders() {
-    const auto root = g_runtime.root / "mods";
+void EnsureModFolders(const std::filesystem::path& pluginRoot, std::vector<tolmach::InstalledMod>& mods) {
+    const auto root = pluginRoot / "mods";
     std::filesystem::create_directories(root);
     std::vector<std::string> used;
-    for (auto& mod : g_runtime.mods) {
+    for (auto& mod : mods) {
         auto folder = SafeFolderName(mod.name);
         auto candidate = folder;
         int suffix = 2;
@@ -288,8 +304,14 @@ tolmach::LoadResult LoadTranslationFile(const std::filesystem::path& path, const
     if (loaded.ok) {
         return loaded;
     }
-    std::ifstream in(path, std::ios::binary);
-    std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    std::string text;
+    std::string error;
+    if (!tolmach::ReadFileLimited(path.wstring(), tolmach::kMaxPackageBytes, text, error)) {
+        if (!error.empty()) {
+            loaded.error = error;
+        }
+        return loaded;
+    }
     if (!tolmach::LooksLikeDsd(text)) {
         return loaded;
     }
@@ -300,8 +322,8 @@ tolmach::LoadResult LoadTranslationFile(const std::filesystem::path& path, const
     return loaded;
 }
 
-std::string PluginForFolder(const std::string& folder) {
-    for (const auto& mod : g_runtime.mods) {
+std::string PluginForFolder(const std::vector<tolmach::InstalledMod>& mods, const std::string& folder) {
+    for (const auto& mod : mods) {
         if (_stricmp(mod.folder.c_str(), folder.c_str()) == 0 && !mod.plugins.empty()) {
             return mod.plugins.front();
         }
@@ -310,7 +332,8 @@ std::string PluginForFolder(const std::string& folder) {
 }
 
 void ScanTranslationDir(const std::filesystem::path& dir, bool external, const std::string& folder, bool stableId,
-                        const std::string& pluginHint, std::uint32_t nexusId = 0) {
+                        const std::string& pluginHint, std::vector<tolmach::Package>& packages, std::string& diagnostics,
+                        std::uint32_t nexusId = 0) {
     if (!std::filesystem::exists(dir)) {
         return;
     }
@@ -329,7 +352,7 @@ void ScanTranslationDir(const std::filesystem::path& dir, bool external, const s
         auto loaded = LoadTranslationFile(item.path(), pluginHint);
         if (!loaded.ok) {
             if (!loaded.error.empty()) {
-                g_runtime.diagnostics += (folder.empty() ? filename : folder + "/" + filename) + ": " + loaded.error + "\n";
+                diagnostics += (folder.empty() ? filename : folder + "/" + filename) + ": " + loaded.error + "\n";
             }
             continue;
         }
@@ -341,48 +364,53 @@ void ScanTranslationDir(const std::filesystem::path& dir, bool external, const s
         loaded.package.folder = folder;
         loaded.package.nexusId = nexusId;
         loaded.package.external = external;
-        g_runtime.packages.push_back(std::move(loaded.package));
+        packages.push_back(std::move(loaded.package));
     }
 }
 
-void ScanPackages() {
-    g_runtime.packages.clear();
-    g_runtime.diagnostics.clear();
-    const auto dir = g_runtime.root / "packages";
+void ScanPackages(const std::filesystem::path& root, const std::vector<tolmach::InstalledMod>& mods,
+                  std::vector<tolmach::Package>& packages, std::string& diagnostics) {
+    packages.clear();
+    diagnostics.clear();
+    const auto dir = root / "packages";
     std::filesystem::create_directories(dir);
-    ScanTranslationDir(dir, false, {}, false, {});
-    ScanTranslationDir(g_runtime.root / "xtranslator", true, {}, false, {});
-    const auto modsDir = g_runtime.root / "mods";
+    ScanTranslationDir(dir, false, {}, false, {}, packages, diagnostics);
+    ScanTranslationDir(root / "xtranslator", true, {}, false, {}, packages, diagnostics);
+    const auto modsDir = root / "mods";
     if (std::filesystem::exists(modsDir)) {
         for (const auto& folder : std::filesystem::directory_iterator(modsDir)) {
             if (!folder.is_directory()) {
                 continue;
             }
             const auto folderName = Narrow(folder.path().filename());
-            ScanTranslationDir(folder.path(), true, folderName, true, PluginForFolder(folderName));
+            ScanTranslationDir(folder.path(), true, folderName, true, PluginForFolder(mods, folderName), packages, diagnostics);
         }
     }
-    const auto scanNexusRoot = [&](const std::filesystem::path& root) {
-        if (!std::filesystem::exists(root)) {
+    const auto scanNexusRoot = [&](const std::filesystem::path& nexusRoot) {
+        if (!std::filesystem::exists(nexusRoot)) {
             return;
         }
-        for (const auto& folder : std::filesystem::directory_iterator(root)) {
+        for (const auto& folder : std::filesystem::directory_iterator(nexusRoot)) {
             if (!folder.is_directory()) {
                 continue;
             }
             const auto folderName = Narrow(folder.path().filename());
-            std::ifstream meta(folder.path() / "mod.json", std::ios::binary);
-            std::string json((std::istreambuf_iterator<char>(meta)), std::istreambuf_iterator<char>());
-            const auto nexusId = tolmach::ReadNexusId(json);
-            if (nexusId == 0) {
-                g_runtime.diagnostics += folderName + ": в mod.json нет nexusId, папка пропущена.\n";
+            std::string json;
+            std::string error;
+            if (!tolmach::ReadFileLimited((folder.path() / "mod.json").wstring(), tolmach::kMaxMetaBytes, json, error)) {
+                diagnostics += folderName + ": не удалось прочитать mod.json.\n";
                 continue;
             }
-            ScanTranslationDir(folder.path(), true, folderName, true, {}, nexusId);
+            const auto nexusId = tolmach::ReadNexusId(json);
+            if (nexusId == 0) {
+                diagnostics += folderName + ": в mod.json нет nexusId, папка пропущена.\n";
+                continue;
+            }
+            ScanTranslationDir(folder.path(), true, folderName, true, {}, packages, diagnostics, nexusId);
         }
     };
-    scanNexusRoot(g_runtime.root / "Translations");
-    scanNexusRoot(g_runtime.root / "cache" / "Translations");
+    scanNexusRoot(root / "Translations");
+    scanNexusRoot(root / "cache" / "Translations");
     const auto dsdRoot = GameDataDir() / "SKSE" / "Plugins" / "DynamicStringDistributor";
     if (!std::filesystem::exists(dsdRoot)) {
         return;
@@ -402,14 +430,15 @@ void ScanPackages() {
             }
             auto loaded = tolmach::LoadDsdFile(item.path().wstring(), pluginFolder);
             if (!loaded.ok) {
-                g_runtime.diagnostics += pluginFolder + "/" + item.path().filename().string() + ": " + loaded.error + "\n";
+                diagnostics += pluginFolder + "/" + item.path().filename().string() + ": " + loaded.error + "\n";
                 continue;
             }
             FillDsdPackage(loaded.package, item.path(), pluginFolder);
-            g_runtime.packages.push_back(std::move(loaded.package));
+            packages.push_back(std::move(loaded.package));
         }
     }
 }
+
 
 bool SameText(const std::string& left, const std::string& right) {
     return tolmach::NormalizeNewlines(left) == tolmach::NormalizeNewlines(right);
@@ -536,7 +565,112 @@ RE::BSFixedString* ButtonAt(RE::BGSMessage* message, std::uint32_t index) {
 
 void Remember(RE::FormID formId, const std::string& field, std::uint32_t index, const std::string& original,
               const std::string& translation, bool byQuestIndex = false) {
-    g_runtime.applied.push_back(AppliedString{formId, field, index, original, translation, byQuestIndex});
+    g_runtime.applied.push_back(AppliedString{formId, field, index, original, translation, byQuestIndex, g_applyPackageId});
+}
+
+void RebuildHookMaps() {
+    g_runtime.descriptionMap.clear();
+    g_runtime.journalMap.clear();
+    g_runtime.promptMap.clear();
+    for (const auto& item : g_runtime.descriptions) {
+        g_runtime.descriptionMap[item.formId].push_back(item);
+    }
+    for (const auto& item : g_runtime.journals) {
+        g_runtime.journalMap[item.formId].push_back(item);
+    }
+    for (const auto& item : g_runtime.prompts) {
+        g_runtime.promptMap[item.formId].push_back(item);
+    }
+}
+
+void RestoreString(const AppliedString& item) {
+    auto* form = RE::TESForm::LookupByID(item.formId);
+    if (!form) {
+        return;
+    }
+    RE::BSFixedString* slot = nullptr;
+    if (item.field == "FULL") {
+        slot = FullNameOf(form);
+    } else if (item.field == "NAM1") {
+        if (auto* info = skyrim_cast<RE::TESTopicInfo*>(form)) {
+            if (auto* response = ResponseAt(info, item.index)) {
+                slot = &response->responseText;
+            }
+        }
+    } else if (item.field == "NNAM") {
+        if (auto* quest = skyrim_cast<RE::TESQuest*>(form)) {
+            if (auto* objective = ObjectiveAt(quest, item.index, item.byQuestIndex)) {
+                slot = &objective->displayText;
+            }
+        }
+    } else if (item.field == "ITXT") {
+        if (auto* message = skyrim_cast<RE::BGSMessage*>(form)) {
+            slot = ButtonAt(message, item.index);
+        }
+    }
+    if (item.field == "RNAM" && item.original.empty()) {
+        REL::Relocation<RE::BSTHashMap<RE::FormID, RE::BSFixedString>*> map{REL::RelocationID(501445, 360165), -0x18};
+        if (map.get()) {
+            auto& overrides = *map;
+            const auto found = overrides.find(item.formId);
+            if (found != overrides.end() && SameText(ReadFixed(found->second), item.translation)) {
+                overrides.erase(item.formId);
+            }
+        }
+        return;
+    }
+    if (item.field == "RNAM") {
+        REL::Relocation<RE::BSTHashMap<RE::FormID, RE::BSFixedString>*> map{REL::RelocationID(501445, 360165), -0x18};
+        if (map.get()) {
+            auto& overrides = *map;
+            const auto found = overrides.find(item.formId);
+            if (found != overrides.end() && SameText(ReadFixed(found->second), item.translation)) {
+                found->second = item.original.c_str();
+            }
+        }
+        return;
+    }
+    if (!slot) {
+        return;
+    }
+    if (SameText(ReadFixed(*slot), item.translation)) {
+        *slot = item.original.c_str();
+    }
+}
+
+void DropPackageHooks(const std::string& id) {
+    auto drop = [&](std::vector<HookText>& hooks) {
+        hooks.erase(std::remove_if(hooks.begin(), hooks.end(), [&](const HookText& item) { return item.packageId == id; }),
+                    hooks.end());
+    };
+    drop(g_runtime.descriptions);
+    drop(g_runtime.journals);
+    drop(g_runtime.prompts);
+    for (auto it = g_runtime.claimed.begin(); it != g_runtime.claimed.end();) {
+        if (it->second == id) {
+            it = g_runtime.claimed.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    RebuildHookMaps();
+}
+
+void RestorePackage(const std::string& id) {
+    std::vector<AppliedString> keep;
+    std::vector<AppliedString> drop;
+    for (auto& item : g_runtime.applied) {
+        if (item.packageId == id) {
+            drop.push_back(item);
+        } else {
+            keep.push_back(item);
+        }
+    }
+    for (auto it = drop.rbegin(); it != drop.rend(); ++it) {
+        RestoreString(*it);
+    }
+    g_runtime.applied = std::move(keep);
+    DropPackageHooks(id);
 }
 
 bool WriteFixed(RE::BSFixedString& slot, RE::FormID formId, const tolmach::Entry& entry, int& applied, int& skipped,
@@ -562,142 +696,116 @@ bool WriteFixed(RE::BSFixedString& slot, RE::FormID formId, const tolmach::Entry
 
 void RestoreApplied() {
     for (auto it = g_runtime.applied.rbegin(); it != g_runtime.applied.rend(); ++it) {
-        auto* form = RE::TESForm::LookupByID(it->formId);
-        if (!form) {
-            continue;
-        }
-        RE::BSFixedString* slot = nullptr;
-        if (it->field == "FULL") {
-            slot = FullNameOf(form);
-        } else if (it->field == "NAM1") {
-            if (auto* info = skyrim_cast<RE::TESTopicInfo*>(form)) {
-                if (auto* response = ResponseAt(info, it->index)) {
-                    slot = &response->responseText;
-                }
-            }
-        } else if (it->field == "NNAM") {
-            if (auto* quest = skyrim_cast<RE::TESQuest*>(form)) {
-                if (auto* objective = ObjectiveAt(quest, it->index, it->byQuestIndex)) {
-                    slot = &objective->displayText;
-                }
-            }
-        } else         if (it->field == "ITXT") {
-            if (auto* message = skyrim_cast<RE::BGSMessage*>(form)) {
-                slot = ButtonAt(message, it->index);
-            }
-        }
-        if (it->field == "RNAM" && it->original.empty()) {
-            REL::Relocation<RE::BSTHashMap<RE::FormID, RE::BSFixedString>*> map{REL::RelocationID(501445, 360165), -0x18};
-            if (map.get()) {
-                auto& overrides = *map;
-                const auto found = overrides.find(it->formId);
-                if (found != overrides.end() && SameText(ReadFixed(found->second), it->translation)) {
-                    overrides.erase(it->formId);
-                }
-            }
-            continue;
-        }
-        if (it->field == "RNAM") {
-            REL::Relocation<RE::BSTHashMap<RE::FormID, RE::BSFixedString>*> map{REL::RelocationID(501445, 360165), -0x18};
-            if (map.get()) {
-                auto& overrides = *map;
-                const auto found = overrides.find(it->formId);
-                if (found != overrides.end() && SameText(ReadFixed(found->second), it->translation)) {
-                    found->second = it->original.c_str();
-                }
-            }
-            continue;
-        }
-        if (!slot) {
-            continue;
-        }
-        if (SameText(ReadFixed(*slot), it->translation)) {
-            *slot = it->original.c_str();
-        }
+        RestoreString(*it);
     }
     g_runtime.applied.clear();
     g_runtime.descriptions.clear();
     g_runtime.journals.clear();
     g_runtime.prompts.clear();
+    g_runtime.claimed.clear();
+    RebuildHookMaps();
 }
 
-void ApplyEnabled() {
-    if (!g_runtime.dataReady) {
-        g_runtime.status = "Данные игры ещё не загружены. Перевод будет применён после загрузки.";
-        return;
-    }
-    RestoreApplied();
-    int applied = 0;
-    int skipped = 0;
-    int unsupported = 0;
-    std::string detail;
-    std::unordered_map<std::string, bool> claimed;
-
-    for (const auto& id : g_runtime.enabled) {
-        const tolmach::Package* package = nullptr;
-        for (const auto& item : g_runtime.packages) {
-            if (item.id == id) {
-                package = &item;
-                break;
+void ApplyPackage(const tolmach::Package& package, int& applied, int& skipped, int& unsupported, std::string& detail) {
+    g_applyPackageId = package.id;
+    std::unordered_map<std::string, std::unordered_map<std::string, std::vector<RE::TESForm*>>> fullIndex;
+    std::unordered_map<std::string, std::unordered_map<std::string, std::vector<RE::TESTopicInfo*>>> namIndex;
+    std::unordered_set<std::string> indexed;
+    const auto ensureIndex = [&](const std::string& plugin) {
+        if (plugin.empty() || indexed.contains(plugin)) {
+            return;
+        }
+        indexed.insert(plugin);
+        auto* handler = RE::TESDataHandler::GetSingleton();
+        if (!handler) {
+            return;
+        }
+        for (std::uint32_t type = 0; type < static_cast<std::uint32_t>(RE::FormType::Max); ++type) {
+            for (auto* candidate : handler->GetFormArray(static_cast<RE::FormType>(type))) {
+                if (!candidate) {
+                    continue;
+                }
+                auto* file = candidate->GetFile(0);
+                if (!file || _stricmp(std::string(file->GetFilename()).c_str(), plugin.c_str()) != 0) {
+                    continue;
+                }
+                if (auto* slot = FullNameOf(candidate)) {
+                    fullIndex[plugin][tolmach::NormalizeNewlines(ReadFixed(*slot))].push_back(candidate);
+                }
+                if (auto* info = skyrim_cast<RE::TESTopicInfo*>(candidate)) {
+                    for (std::uint32_t index = 0; index < 64; ++index) {
+                        auto* response = ResponseAt(info, index);
+                        if (!response) {
+                            break;
+                        }
+                        namIndex[plugin][std::to_string(index) + "\n" + tolmach::NormalizeNewlines(ReadFixed(response->responseText))]
+                            .push_back(info);
+                    }
+                }
             }
         }
-        if (!package) {
-            detail += id + ": пакет не найден на диске. ";
-            continue;
-        }
-        if (package->format == "dsd" && DsdLoaded()) {
-            detail += package->name + ": этот перевод применяет DSD. ";
-            continue;
-        }
-        for (const auto& entry : package->entries) {
+    };
+        for (const auto& entry : package.entries) {
             if (entry.hasConditions) {
                 ++unsupported;
                 continue;
             }
             const auto key = entry.ownerPlugin + "|" + std::to_string(entry.rawFormId) + "|" + entry.localFormId + "|" + entry.field +
                              "|" + std::to_string(entry.index);
-            if (claimed[key]) {
+            if (const auto found = g_runtime.claimed.find(key); found != g_runtime.claimed.end() && found->second != package.id) {
                 ++skipped;
                 continue;
             }
             if (entry.dictionary) {
-                auto* handler = RE::TESDataHandler::GetSingleton();
+                ensureIndex(entry.targetPlugin);
                 bool any = false;
-                if (handler) {
-                    for (std::uint32_t type = 0; type < static_cast<std::uint32_t>(RE::FormType::Max); ++type) {
-                        for (auto* candidate : handler->GetFormArray(static_cast<RE::FormType>(type))) {
-                            if (!candidate) {
+                std::unordered_set<RE::FormID> seen;
+                if (entry.field == "FULL" || entry.field.empty()) {
+                    const auto applyText = [&](const std::string& text) {
+                        const auto found = fullIndex[entry.targetPlugin].find(tolmach::NormalizeNewlines(text));
+                        if (found == fullIndex[entry.targetPlugin].end()) {
+                            return;
+                        }
+                        for (auto* candidate : found->second) {
+                            if (!candidate || !seen.insert(candidate->GetFormID()).second) {
                                 continue;
                             }
-                            auto* file = candidate->GetFile(0);
-                            if (!file || _stricmp(std::string(file->GetFilename()).c_str(), entry.targetPlugin.c_str()) != 0) {
-                                continue;
-                            }
-                            if (entry.field == "FULL" || entry.field.empty()) {
-                                if (auto* slot = FullNameOf(candidate)) {
-                                    if (SameText(ReadFixed(*slot), entry.source) || SameText(ReadFixed(*slot), entry.translation)) {
-                                        WriteFixed(*slot, candidate->GetFormID(), entry, applied, skipped, detail);
-                                        any = true;
-                                    }
-                                }
-                            } else if (entry.field == "NAM1") {
-                                if (auto* info = skyrim_cast<RE::TESTopicInfo*>(candidate)) {
-                                    if (auto* response = ResponseAt(info, entry.index)) {
-                                        if (SameText(ReadFixed(response->responseText), entry.source) ||
-                                            SameText(ReadFixed(response->responseText), entry.translation)) {
-                                            WriteFixed(response->responseText, candidate->GetFormID(), entry, applied, skipped, detail);
-                                            any = true;
-                                        }
-                                    }
-                                }
+                            if (auto* slot = FullNameOf(candidate)) {
+                                WriteFixed(*slot, candidate->GetFormID(), entry, applied, skipped, detail);
+                                any = true;
                             }
                         }
+                    };
+                    applyText(entry.source);
+                    if (!SameText(entry.source, entry.translation)) {
+                        applyText(entry.translation);
+                    }
+                } else if (entry.field == "NAM1") {
+                    const auto applyText = [&](const std::string& text) {
+                        const auto keyText = std::to_string(entry.index) + "\n" + tolmach::NormalizeNewlines(text);
+                        const auto found = namIndex[entry.targetPlugin].find(keyText);
+                        if (found == namIndex[entry.targetPlugin].end()) {
+                            return;
+                        }
+                        for (auto* info : found->second) {
+                            if (!info || !seen.insert(info->GetFormID()).second) {
+                                continue;
+                            }
+                            if (auto* response = ResponseAt(info, entry.index)) {
+                                WriteFixed(response->responseText, info->GetFormID(), entry, applied, skipped, detail);
+                                any = true;
+                            }
+                        }
+                    };
+                    applyText(entry.source);
+                    if (!SameText(entry.source, entry.translation)) {
+                        applyText(entry.translation);
                     }
                 }
                 if (!any) {
                     ++skipped;
                 } else {
-                    claimed[key] = true;
+                    g_runtime.claimed[key] = package.id;
                 }
                 continue;
             }
@@ -742,15 +850,17 @@ void ApplyEnabled() {
                     }
                 }
             } else if (entry.field == "DESC" && entry.index == 0) {
-                g_runtime.descriptions.push_back(HookText{form->GetFormID(), entry.hasSource ? entry.source : std::string{}, entry.translation});
+                g_runtime.descriptions.push_back(
+                    HookText{form->GetFormID(), entry.hasSource ? entry.source : std::string{}, entry.translation, package.id});
                 ++applied;
                 handled = true;
             } else if (entry.field == "CNAM" && entry.hasSource) {
-                g_runtime.journals.push_back(HookText{form->GetFormID(), entry.source, entry.translation});
+                g_runtime.journals.push_back(HookText{form->GetFormID(), entry.source, entry.translation, package.id});
                 ++applied;
                 handled = true;
             } else if (entry.field == "RNAM" && entry.recordType == "INFO") {
-                g_runtime.prompts.push_back(HookText{form->GetFormID(), entry.hasSource ? entry.source : std::string{}, entry.translation});
+                g_runtime.prompts.push_back(
+                    HookText{form->GetFormID(), entry.hasSource ? entry.source : std::string{}, entry.translation, package.id});
                 ++applied;
                 handled = true;
             } else if (entry.field == "RNAM" && (entry.recordType == "ACTI" || entry.recordType == "FLOR")) {
@@ -786,12 +896,12 @@ void ApplyEnabled() {
                 ++unsupported;
                 continue;
             }
-            claimed[key] = true;
+            g_runtime.claimed[key] = package.id;
         }
-        g_runtime.status = package->name + ": применено " + std::to_string(applied) + " строк, пропущено " +
-                           std::to_string(skipped) + ", без поддержки поля " + std::to_string(unsupported) +
-                           ". Перезапуск игры не нужен. Если меню уже открыто, закройте и откройте его снова.";
-    }
+        RebuildHookMaps();
+}
+
+void FinishApplyStatus(const std::string& detail) {
     if (g_runtime.enabled.empty()) {
         g_runtime.status = "Включённых переводов нет. Исходные строки восстановлены, если их никто другой не менял.";
     }
@@ -812,8 +922,114 @@ void ApplyEnabled() {
     SKSE::log::info("{}", g_runtime.status);
 }
 
+void ApplyEnabled() {
+    if (!g_runtime.dataReady) {
+        g_runtime.status = "Данные игры ещё не загружены. Перевод будет применён после загрузки.";
+        return;
+    }
+    RestoreApplied();
+    int applied = 0;
+    int skipped = 0;
+    int unsupported = 0;
+    std::string detail;
+    for (const auto& id : g_runtime.enabled) {
+        const auto* package = FindPackage(id);
+        if (!package) {
+            detail += id + ": пакет не найден на диске. ";
+            continue;
+        }
+        if (package->format == "dsd" && DsdLoaded()) {
+            detail += package->name + ": этот перевод применяет DSD. ";
+            continue;
+        }
+        ApplyPackage(*package, applied, skipped, unsupported, detail);
+        g_runtime.status = package->name + ": применено " + std::to_string(applied) + " строк, пропущено " +
+                           std::to_string(skipped) + ", без поддержки поля " + std::to_string(unsupported) +
+                           ". Перезапуск игры не нужен. Если меню уже открыто, закройте и откройте его снова.";
+    }
+    FinishApplyStatus(detail);
+}
+
+bool PackageApplied(const std::string& id) {
+    for (const auto& item : g_runtime.applied) {
+        if (item.packageId == id) {
+            return true;
+        }
+    }
+    for (const auto& item : g_runtime.descriptions) {
+        if (item.packageId == id) {
+            return true;
+        }
+    }
+    for (const auto& item : g_runtime.journals) {
+        if (item.packageId == id) {
+            return true;
+        }
+    }
+    for (const auto& item : g_runtime.prompts) {
+        if (item.packageId == id) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void SyncEnabled() {
+    if (!g_runtime.dataReady) {
+        return;
+    }
+    std::vector<std::string> appliedIds;
+    const auto note = [&](const std::string& id) {
+        if (!id.empty() && std::find(appliedIds.begin(), appliedIds.end(), id) == appliedIds.end()) {
+            appliedIds.push_back(id);
+        }
+    };
+    for (const auto& item : g_runtime.applied) {
+        note(item.packageId);
+    }
+    for (const auto& item : g_runtime.descriptions) {
+        note(item.packageId);
+    }
+    for (const auto& item : g_runtime.journals) {
+        note(item.packageId);
+    }
+    for (const auto& item : g_runtime.prompts) {
+        note(item.packageId);
+    }
+    for (const auto& id : appliedIds) {
+        if (std::find(g_runtime.enabled.begin(), g_runtime.enabled.end(), id) == g_runtime.enabled.end()) {
+            RestorePackage(id);
+        }
+    }
+    int applied = 0;
+    int skipped = 0;
+    int unsupported = 0;
+    std::string detail;
+    for (const auto& id : g_runtime.enabled) {
+        if (PackageApplied(id)) {
+            continue;
+        }
+        const auto* package = FindPackage(id);
+        if (!package) {
+            detail += id + ": пакет не найден на диске. ";
+            continue;
+        }
+        if (package->format == "dsd" && DsdLoaded()) {
+            detail += package->name + ": этот перевод применяет DSD. ";
+            continue;
+        }
+        ApplyPackage(*package, applied, skipped, unsupported, detail);
+    }
+    if (!detail.empty()) {
+        g_runtime.status += " " + detail;
+    }
+}
+
 std::string Snapshot();
 void PushSnapshot();
+const tolmach::Package* FindPackage(const std::string& id);
+void StartLocalScan(bool applyAfter);
+void QueueMenuCommand(const std::string& command);
 
 std::string Snapshot() {
     std::lock_guard lock(g_runtime.mutex);
@@ -902,12 +1118,6 @@ std::filesystem::path IconDir() {
     return data / "Magelight" / "Tolmach" / "views" / "icons";
 }
 
-void RefreshMods() {
-    auto mods = tolmach::ScanInstalledMods(IconDir());
-    std::lock_guard lock(g_runtime.mutex);
-    g_runtime.mods = std::move(mods);
-}
-
 void StartIconFetch() {
     std::thread([] {
         std::vector<tolmach::InstalledMod> mods;
@@ -970,16 +1180,64 @@ void KeepOneConnected() {
     g_runtime.enabled = std::move(kept);
 }
 
-void ReloadLocal() {
-    RefreshMods();
-    std::lock_guard lock(g_runtime.mutex);
-    EnsureModFolders();
-    ScanPackages();
-    LoadState();
-    KeepOneConnected();
+void StartLocalScan(bool applyAfter) {
+    if (applyAfter) {
+        g_applyAfterScan = true;
+    }
+    if (g_scanBusy.exchange(true)) {
+        g_scanPending = true;
+        return;
+    }
+    std::filesystem::path root;
+    std::filesystem::path icons;
+    {
+        std::lock_guard lock(g_runtime.mutex);
+        root = g_runtime.root;
+        icons = IconDir();
+        g_runtime.status = "Список переводов обновляется.";
+    }
+    std::thread([root, icons] {
+        auto mods = tolmach::ScanInstalledMods(icons);
+        EnsureModFolders(root, mods);
+        std::vector<tolmach::Package> packages;
+        std::string diagnostics;
+        ScanPackages(root, mods, packages, diagnostics);
+        auto* tasks = SKSE::GetTaskInterface();
+        if (!tasks) {
+            g_scanBusy = false;
+            return;
+        }
+        tasks->AddTask([mods = std::move(mods), packages = std::move(packages), diagnostics = std::move(diagnostics)]() mutable {
+            std::lock_guard lock(g_runtime.mutex);
+            g_runtime.mods = std::move(mods);
+            g_runtime.packages = std::move(packages);
+            if (!g_bootDiagnostics.empty()) {
+                g_runtime.diagnostics = g_bootDiagnostics;
+                if (!diagnostics.empty()) {
+                    g_runtime.diagnostics += diagnostics;
+                }
+            } else {
+                g_runtime.diagnostics = std::move(diagnostics);
+            }
+            LoadState();
+            KeepOneConnected();
+            if (g_applyAfterScan.exchange(false)) {
+                ApplyEnabled();
+            } else {
+                SyncEnabled();
+            }
+            PushSnapshot();
+            StartIconFetch();
+            g_scanBusy = false;
+            if (g_scanPending.exchange(false)) {
+                StartLocalScan(false);
+            }
+        });
+    }).detach();
 }
 
 void SetEnabled(const std::string& id, bool enabled) {
+    const auto previous = g_runtime.enabled;
     if (enabled) {
         const auto* chosen = FindPackage(id);
         if (chosen && !chosen->targetPlugin.empty()) {
@@ -998,7 +1256,44 @@ void SetEnabled(const std::string& id, bool enabled) {
         g_runtime.enabled.erase(it);
     }
     SaveState();
-    ApplyEnabled();
+    if (!g_runtime.dataReady) {
+        g_runtime.status = "Данные игры ещё не загружены. Перевод будет применён после загрузки.";
+        return;
+    }
+    for (const auto& oldId : previous) {
+        if (std::find(g_runtime.enabled.begin(), g_runtime.enabled.end(), oldId) == g_runtime.enabled.end()) {
+            RestorePackage(oldId);
+        }
+    }
+    if (!enabled) {
+        RestorePackage(id);
+        g_runtime.status = "Включённых переводов нет. Исходные строки восстановлены, если их никто другой не менял.";
+        if (!g_runtime.enabled.empty()) {
+            g_runtime.status = id + ": перевод отключён. Остальные подключённые переводы оставлены.";
+        }
+        return;
+    }
+    RestorePackage(id);
+    const auto* package = FindPackage(id);
+    if (!package) {
+        g_runtime.status = id + ": пакет не найден на диске.";
+        return;
+    }
+    if (package->format == "dsd" && DsdLoaded()) {
+        g_runtime.status = package->name + ": этот перевод применяет DSD.";
+        return;
+    }
+    int applied = 0;
+    int skipped = 0;
+    int unsupported = 0;
+    std::string detail;
+    ApplyPackage(*package, applied, skipped, unsupported, detail);
+    g_runtime.status = package->name + ": применено " + std::to_string(applied) + " строк, пропущено " +
+                       std::to_string(skipped) + ", без поддержки поля " + std::to_string(unsupported) +
+                       ". Перезапуск игры не нужен. Если меню уже открыто, закройте и откройте его снова.";
+    if (!detail.empty()) {
+        g_runtime.status += " " + detail;
+    }
 }
 
 void HandleCommand(const char* argument) {
@@ -1019,11 +1314,12 @@ void HandleCommand(const char* argument) {
             tolmach::PullTranslations(root, translationStatus);
             if (auto* tasks = SKSE::GetTaskInterface()) {
                 tasks->AddTask([catalog, translationStatus] {
-                    std::lock_guard lock(g_runtime.mutex);
-                    g_runtime.catalog = catalog;
-                    ScanPackages();
-                    g_runtime.status = catalog.status + " " + translationStatus;
-                    PushSnapshot();
+                    {
+                        std::lock_guard lock(g_runtime.mutex);
+                        g_runtime.catalog = catalog;
+                        g_runtime.status = catalog.status + " " + translationStatus;
+                    }
+                    StartLocalScan(false);
                 });
             }
         }).detach();
@@ -1089,27 +1385,32 @@ void HandleCommand(const char* argument) {
             const bool ok = tolmach::DownloadCatalogEntry(root, copy, timeout, error);
             if (auto* tasks = SKSE::GetTaskInterface()) {
                 tasks->AddTask([ok, error, name = copy.name] {
-                    std::lock_guard lock(g_runtime.mutex);
-                    ScanPackages();
-                    LoadState();
-                    KeepOneConnected();
-                    g_runtime.status = ok ? name + ": пакет сохранён и проверен по SHA-256. Нажмите «Подключить», чтобы применить перевод."
-                                          : name + ": " + error;
-                    PushSnapshot();
+                    {
+                        std::lock_guard lock(g_runtime.mutex);
+                        g_runtime.status = ok ? name + ": пакет сохранён и проверен по SHA-256. Нажмите «Подключить», чтобы применить перевод."
+                                              : name + ": " + error;
+                    }
+                    StartLocalScan(false);
                 });
             }
         }).detach();
         return;
     } else if (action == "rollback") {
-        const auto previous = g_runtime.root / "cache" / (id + ".prev.json");
-        const auto target = g_runtime.root / "packages" / (id + ".json");
-        if (!std::filesystem::exists(previous)) {
-            g_runtime.status = id + ": предыдущей версии пакета нет.";
+        if (!tolmach::SafeFileName(id)) {
+            g_runtime.status = id + ": имя пакета нельзя использовать как путь.";
         } else {
-            std::error_code error;
-            std::filesystem::copy_file(previous, target, std::filesystem::copy_options::overwrite_existing, error);
-            ScanPackages();
-            g_runtime.status = error ? id + ": не удалось вернуть предыдущую версию." : id + ": возвращена предыдущая сохранённая версия. Перевод сам не включается.";
+            const auto previous = g_runtime.root / "cache" / (id + ".prev.json");
+            const auto target = g_runtime.root / "packages" / (id + ".json");
+            if (!tolmach::PathInside(g_runtime.root / "cache", previous) || !tolmach::PathInside(g_runtime.root / "packages", target)) {
+                g_runtime.status = id + ": путь пакета выходит за папку Tolmach.";
+            } else if (!std::filesystem::exists(previous)) {
+                g_runtime.status = id + ": предыдущей версии пакета нет.";
+            } else {
+                std::error_code error;
+                std::filesystem::copy_file(previous, target, std::filesystem::copy_options::overwrite_existing, error);
+                StartLocalScan(false);
+                g_runtime.status = error ? id + ": не удалось вернуть предыдущую версию." : id + ": возвращена предыдущая сохранённая версия. Перевод сам не включается.";
+            }
         }
     } else if (action == "delete") {
         SetEnabled(id, false);
@@ -1119,11 +1420,18 @@ void HandleCommand(const char* argument) {
                     g_runtime.status = id + ": внешний файл перевода остаётся на диске. Tolmach его не удаляет.";
                     break;
                 }
+                std::string name;
                 if (it->format == "xtranslator" && id.starts_with("xt:")) {
-                    std::filesystem::remove(g_runtime.root / "packages" / id.substr(3));
-                } else {
-                    std::filesystem::remove(g_runtime.root / "packages" / (id + ".json"));
+                    name = id.substr(3);
+                } else if (tolmach::SafeFileName(id)) {
+                    name = id + ".json";
                 }
+                const auto target = g_runtime.root / "packages" / name;
+                if (name.empty() || !tolmach::SafeFileName(name) || !tolmach::PathInside(g_runtime.root / "packages", target)) {
+                    g_runtime.status = id + ": имя пакета нельзя использовать как путь. Файл не удалён.";
+                    break;
+                }
+                std::filesystem::remove(target);
                 g_runtime.packages.erase(it);
                 g_runtime.status = id + ": локальный пакет удалён. Файлы исходного мода не менялись.";
                 break;
@@ -1134,7 +1442,7 @@ void HandleCommand(const char* argument) {
 }
 
 void OnJs(MAGELIGHT_API::ViewId, const char* argument, void*) {
-    HandleCommand(argument);
+    QueueMenuCommand(argument ? argument : "");
 }
 
 std::atomic<bool> g_opening{false};
@@ -1177,7 +1485,7 @@ void SetNormalCursor() {
 }
 
 void OnPrismaJs(const char* argument) {
-    HandleCommand(argument);
+    QueueMenuCommand(argument ? argument : "");
 }
 
 void OnPrismaDomReady(PrismaView) {
@@ -1223,9 +1531,8 @@ void WaitForFrameworkClose() {
             }
         }
     }
-    ReloadLocal();
-    StartIconFetch();
     BeginUiMode();
+    StartLocalScan(false);
 }
 
 void OpenWindow() {
@@ -1346,7 +1653,7 @@ void EnsureMenuData() {
     if (!g_runtime.dataReady) {
         return;
     }
-    ReloadLocal();
+    StartLocalScan(false);
 }
 
 void RenderPackageMenu(const tolmach::Package& package) {
@@ -1571,8 +1878,12 @@ struct DescriptionHook {
             return;
         }
         std::lock_guard lock(g_runtime.mutex);
-        for (const auto& item : g_runtime.descriptions) {
-            if (item.formId == parent->GetFormID() && (item.source.empty() || SameText(current, item.source))) {
+        const auto found = g_runtime.descriptionMap.find(parent->GetFormID());
+        if (found == g_runtime.descriptionMap.end()) {
+            return;
+        }
+        for (const auto& item : found->second) {
+            if (item.source.empty() || SameText(current, item.source)) {
                 out = item.translation.c_str();
                 return;
             }
@@ -1592,8 +1903,12 @@ struct JournalHook {
             return;
         }
         std::lock_guard lock(g_runtime.mutex);
-        for (const auto& item : g_runtime.journals) {
-            if (item.formId == self->GetFormID() && SameText(current, item.source)) {
+        const auto found = g_runtime.journalMap.find(self->GetFormID());
+        if (found == g_runtime.journalMap.end()) {
+            return;
+        }
+        for (const auto& item : found->second) {
+            if (SameText(current, item.source)) {
                 out = item.translation.c_str();
                 return;
             }
@@ -1608,11 +1923,14 @@ struct PromptHook {
         std::string held;
         if (out.parentTopicInfo && source) {
             std::lock_guard lock(g_runtime.mutex);
-            for (const auto& item : g_runtime.prompts) {
-                if (item.formId == out.parentTopicInfo->GetFormID() && (item.source.empty() || SameText(source, item.source) || SameText(source, item.translation))) {
-                    held = item.translation;
-                    chosen = held.c_str();
-                    break;
+            const auto found = g_runtime.promptMap.find(out.parentTopicInfo->GetFormID());
+            if (found != g_runtime.promptMap.end()) {
+                for (const auto& item : found->second) {
+                    if (item.source.empty() || SameText(source, item.source) || SameText(source, item.translation)) {
+                        held = item.translation;
+                        chosen = held.c_str();
+                        break;
+                    }
                 }
             }
         }
@@ -1639,15 +1957,10 @@ void OnMessage(SKSE::MessagingInterface::Message* message) {
         std::lock_guard lock(g_runtime.mutex);
         g_runtime.dataReady = true;
         g_usePrisma = GetModuleHandleW(L"PrismaUI.dll") != nullptr;
-        RefreshMods();
-        EnsureModFolders();
-        ScanPackages();
-        LoadState();
-        KeepOneConnected();
         SetupUi();
         RegisterTranslationMenu();
-        StartIconFetch();
-        ApplyEnabled();
+        g_bootDiagnostics = g_runtime.diagnostics;
+        StartLocalScan(true);
         const auto root = g_runtime.root;
         std::thread([root] {
             tolmach::RemoteCatalog catalog;
@@ -1656,20 +1969,26 @@ void OnMessage(SKSE::MessagingInterface::Message* message) {
             tolmach::PullTranslations(root, translationStatus);
             if (auto* tasks = SKSE::GetTaskInterface()) {
                 tasks->AddTask([catalog, translationStatus] {
-                    std::lock_guard lock(g_runtime.mutex);
-                    g_runtime.catalog = catalog;
-                    ScanPackages();
-                    if (!translationStatus.empty()) {
-                        g_runtime.diagnostics += translationStatus + "\n";
+                    {
+                        std::lock_guard lock(g_runtime.mutex);
+                        g_runtime.catalog = catalog;
+                        if (!translationStatus.empty()) {
+                            g_bootDiagnostics += translationStatus + "\n";
+                            g_runtime.diagnostics += translationStatus + "\n";
+                        }
                     }
-                    PushSnapshot();
+                    StartLocalScan(false);
                 });
             }
         }).detach();
     }
     if (message->type == SKSE::MessagingInterface::kPostLoadGame || message->type == SKSE::MessagingInterface::kNewGame) {
         std::lock_guard lock(g_runtime.mutex);
-        ApplyEnabled();
+        if (g_scanBusy.load()) {
+            g_applyAfterScan = true;
+        } else {
+            ApplyEnabled();
+        }
     }
 }
 }  // namespace

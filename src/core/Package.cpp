@@ -1,5 +1,8 @@
 #include "core/Package.hpp"
 
+#include "core/FileRead.hpp"
+#include "core/JsonNest.hpp"
+
 #include <cctype>
 #include <fstream>
 #include <sstream>
@@ -79,6 +82,10 @@ private:
     }
 
     bool Object(Json& out, std::string& error) {
+        JsonNest nest(depth_, error);
+        if (!nest.ok) {
+            return false;
+        }
         out.kind = Json::Kind::Object;
         ++pos_;
         Skip();
@@ -120,6 +127,10 @@ private:
     }
 
     bool Array(Json& out, std::string& error) {
+        JsonNest nest(depth_, error);
+        if (!nest.ok) {
+            return false;
+        }
         out.kind = Json::Kind::Array;
         ++pos_;
         Skip();
@@ -285,6 +296,7 @@ private:
 
     std::string text_;
     std::size_t pos_ = 0;
+    int depth_ = 0;
 };
 
 bool ReadString(const Json& object, const char* key, std::string& out, bool required, std::string& error) {
@@ -381,6 +393,10 @@ LoadResult ParsePackage(const std::string& json) {
         result.error = "пакет требует Tolmach " + result.package.minTolmach;
         return result;
     }
+    if (!SafeFileName(result.package.id)) {
+        result.error = "id пакета содержит недопустимое имя файла";
+        return result;
+    }
     const Json* entries = root.Get("entries");
     if (!entries || entries->kind != Json::Kind::Array) {
         result.error = "нет массива entries";
@@ -431,14 +447,11 @@ LoadResult ParsePackage(const std::string& json) {
 
 LoadResult LoadPackageFile(const std::wstring& path) {
     LoadResult result;
-    std::ifstream in(path, std::ios::binary);
-    if (!in) {
-        result.error = "не удалось открыть пакет";
+    std::string json;
+    if (!ReadFileLimited(path, kMaxPackageBytes, json, result.error)) {
         return result;
     }
-    std::ostringstream buffer;
-    buffer << in.rdbuf();
-    return ParsePackage(buffer.str());
+    return ParsePackage(json);
 }
 
 }  // namespace tolmach

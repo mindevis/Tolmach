@@ -1,4 +1,5 @@
 #include "core/Catalog.hpp"
+#include "core/FileRead.hpp"
 #include "core/Hash.hpp"
 #include "core/ModMeta.hpp"
 #include "core/Package.hpp"
@@ -122,6 +123,28 @@ int main() {
 
     const auto xml = tolmach::LoadXtranslatorFile((root / "xtranslator-sample.xml").wstring());
     Expect(xml.ok && !xml.package.entries.empty(), "xml parse");
+    std::string nested;
+    for (int i = 0; i < 40; ++i) {
+        nested += "[";
+    }
+    for (int i = 0; i < 40; ++i) {
+        nested += "]";
+    }
+    const auto deep = tolmach::ParsePackage(nested);
+    Expect(!deep.ok && deep.error.find("вложен") != std::string::npos, "json depth");
+    Expect(!tolmach::SafeFileName("../secret.json"), "unsafe package name");
+    Expect(!tolmach::SafeFileName("folder/name.json"), "package name slash");
+    Expect(tolmach::SafeFileName("sample-ru"), "safe package name");
+    const auto oversized = std::filesystem::temp_directory_path() / "tolmach-oversize.bin";
+    {
+        std::ofstream out(oversized, std::ios::binary);
+        out << "0123456789abcdef";
+    }
+    std::string limited;
+    std::string limitError;
+    Expect(!tolmach::ReadFileLimited(oversized.wstring(), 8, limited, limitError), "read size cap");
+    std::filesystem::remove(oversized);
+
     Expect(tolmach::ReadNexusId("{\"nexusId\": 3863}") == 3863, "nexus id");
     Expect(tolmach::TranslationBelongsToMod(3863, 3863), "nexus match");
     Expect(!tolmach::TranslationBelongsToMod(3863, 1), "nexus mismatch ignores folder name");

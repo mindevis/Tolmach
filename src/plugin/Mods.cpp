@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstddef>
 #include <fstream>
 
 namespace tolmach {
@@ -190,7 +191,7 @@ void AddPluginFallback(std::vector<InstalledMod>& mods) {
 }
 
 bool HttpRequest(const wchar_t* host, const wchar_t* path, const wchar_t* method, const std::string& body,
-                 const wchar_t* contentType, std::string& out) {
+                 const wchar_t* contentType, std::string& out, std::size_t maxBytes) {
     out.clear();
     HINTERNET session = WinHttpOpen(L"Tolmach/0.1", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME,
                                     WINHTTP_NO_PROXY_BYPASS, 0);
@@ -217,17 +218,38 @@ bool HttpRequest(const wchar_t* host, const wchar_t* path, const wchar_t* method
             WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX,
                                 &status, &statusSize, WINHTTP_NO_HEADER_INDEX);
             if (status == 200) {
-                DWORD available = 0;
-                while (WinHttpQueryDataAvailable(request, &available) && available > 0) {
-                    std::string chunk(available, '\0');
-                    DWORD read = 0;
-                    if (!WinHttpReadData(request, chunk.data(), available, &read)) {
-                        break;
+                DWORD contentLength = 0;
+                DWORD contentLengthSize = sizeof(contentLength);
+                if (WinHttpQueryHeaders(request, WINHTTP_QUERY_CONTENT_LENGTH | WINHTTP_QUERY_FLAG_NUMBER,
+                                        WINHTTP_HEADER_NAME_BY_INDEX, &contentLength, &contentLengthSize,
+                                        WINHTTP_NO_HEADER_INDEX) &&
+                    contentLength > maxBytes) {
+                    ok = false;
+                } else {
+                    DWORD available = 0;
+                    bool overflow = false;
+                    while (WinHttpQueryDataAvailable(request, &available) && available > 0) {
+                        if (out.size() + available > maxBytes) {
+                            overflow = true;
+                            break;
+                        }
+                        std::string chunk(available, '\0');
+                        DWORD read = 0;
+                        if (!WinHttpReadData(request, chunk.data(), available, &read)) {
+                            break;
+                        }
+                        chunk.resize(read);
+                        if (out.size() + chunk.size() > maxBytes) {
+                            overflow = true;
+                            break;
+                        }
+                        out += chunk;
                     }
-                    chunk.resize(read);
-                    out += chunk;
+                    ok = !overflow && !out.empty();
+                    if (overflow) {
+                        out.clear();
+                    }
                 }
-                ok = !out.empty();
             }
         }
     }
@@ -270,7 +292,7 @@ std::string ThumbnailUrl(std::uint32_t nexusId) {
     const auto body = std::string("{\"query\":\"query { mods(filter: {gameId: {value: \\\"1704\\\"}, modId: {value: \\\"") +
                       std::to_string(nexusId) + "\\\"}}) { nodes { thumbnailUrl pictureUrl } } }\"}";
     std::string response;
-    if (!HttpRequest(L"api.nexusmods.com", L"/v2/graphql", L"POST", body, L"application/json", response)) {
+    if (!HttpRequest(L"api.nexusmods.com", L"/v2/graphql", L"POST", body, L"application/json", response, 512 * 1024)) {
         return {};
     }
     auto url = JsonString(response, "thumbnailUrl");
@@ -347,7 +369,8 @@ bool FetchMissingIcons(std::vector<InstalledMod>& mods, const std::filesystem::p
         std::wstring host;
         std::wstring path;
         std::string bytes;
-        if (url.empty() || !SplitUrl(url, host, path) || !HttpRequest(host.c_str(), path.c_str(), L"GET", {}, nullptr, bytes)) {
+        if (url.empty() || !SplitUrl(url, host, path) ||
+            !HttpRequest(host.c_str(), path.c_str(), L"GET", {}, nullptr, bytes, 2 * 1024 * 1024)) {
             SKSE::log::warn("Иконка Nexus для мода {} не скачалась.", mod.name);
             continue;
         }
