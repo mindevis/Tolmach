@@ -145,6 +145,9 @@ int main() {
     Expect(!tolmach::ReadFileLimited(oversized.wstring(), 8, limited, limitError), "read size cap");
     std::filesystem::remove(oversized);
 
+    Expect(tolmach::NexusIdFromFileName("272_alternate start_english_russian.sst") == 272, "nexus id from filename");
+    Expect(tolmach::NexusIdFromFileName("272-translation.xml") == 272, "nexus id dash");
+    Expect(tolmach::NexusIdFromFileName("translation.sst") == 0, "filename without nexus id");
     Expect(tolmach::ReadNexusId("{\"nexusId\": 3863}") == 3863, "nexus id");
     Expect(tolmach::TranslationBelongsToMod(3863, 3863), "nexus match");
     Expect(!tolmach::TranslationBelongsToMod(3863, 1), "nexus mismatch ignores folder name");

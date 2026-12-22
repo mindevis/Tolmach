@@ -20,6 +20,7 @@
 #include <RE/B/BSTHashMap.h>
 #include <RE/M/MenuTopicManager.h>
 #include <RE/RTTI.h>
+#include <RE/S/State.h>
 #include <RE/T/TESDataHandler.h>
 #include <RE/T/TESDescription.h>
 #include <RE/T/TESFile.h>
@@ -32,6 +33,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <mutex>
@@ -87,6 +89,7 @@ void StartLocalScan(bool applyAfter);
 void QueueMenuCommand(const std::string& command);
 MAGELIGHT_API::MagelightMod g_magelight;
 MAGELIGHT_API::ViewId g_view = 0;
+float g_magelightScale = 1.0f;
 PRISMA_UI_API::IVPrismaUI1* g_prisma = nullptr;
 PrismaView g_prismaView = 0;
 bool g_prismaDomReady = false;
@@ -333,7 +336,7 @@ std::string PluginForFolder(const std::vector<tolmach::InstalledMod>& mods, cons
 
 void ScanTranslationDir(const std::filesystem::path& dir, bool external, const std::string& folder, bool stableId,
                         const std::string& pluginHint, std::vector<tolmach::Package>& packages, std::string& diagnostics,
-                        std::uint32_t nexusId = 0) {
+                        std::uint32_t nexusId = 0, bool requireNexusId = false) {
     if (!std::filesystem::exists(dir)) {
         return;
     }
@@ -362,7 +365,12 @@ void ScanTranslationDir(const std::filesystem::path& dir, bool external, const s
             loaded.package.id = "xt:" + filename;
         }
         loaded.package.folder = folder;
-        loaded.package.nexusId = nexusId;
+        const auto fileNexusId = tolmach::NexusIdFromFileName(filename);
+        loaded.package.nexusId = fileNexusId != 0 ? fileNexusId : nexusId;
+        if (requireNexusId && loaded.package.nexusId == 0) {
+            diagnostics += folder + "/" + filename + ": в начале имени нет Nexus ID, например 272_перевод.sst.\n";
+            continue;
+        }
         loaded.package.external = external;
         packages.push_back(std::move(loaded.package));
     }
@@ -395,18 +403,13 @@ void ScanPackages(const std::filesystem::path& root, const std::vector<tolmach::
                 continue;
             }
             const auto folderName = Narrow(folder.path().filename());
+            std::uint32_t nexusId = 0;
             std::string json;
             std::string error;
-            if (!tolmach::ReadFileLimited((folder.path() / "mod.json").wstring(), tolmach::kMaxMetaBytes, json, error)) {
-                diagnostics += folderName + ": не удалось прочитать mod.json.\n";
-                continue;
+            if (tolmach::ReadFileLimited((folder.path() / "mod.json").wstring(), tolmach::kMaxMetaBytes, json, error)) {
+                nexusId = tolmach::ReadNexusId(json);
             }
-            const auto nexusId = tolmach::ReadNexusId(json);
-            if (nexusId == 0) {
-                diagnostics += folderName + ": в mod.json нет nexusId, папка пропущена.\n";
-                continue;
-            }
-            ScanTranslationDir(folder.path(), true, folderName, true, {}, packages, diagnostics, nexusId);
+            ScanTranslationDir(folder.path(), true, folderName, true, {}, packages, diagnostics, nexusId, true);
         }
     };
     scanNexusRoot(root / "Translations");
@@ -1500,6 +1503,58 @@ bool PrismaReady() {
     return g_usePrisma && g_prisma && g_prismaView && g_prisma->IsValid(g_prismaView);
 }
 
+float GameUiScale() {
+    std::int32_t width = 0;
+    std::int32_t height = 0;
+    if (g_magelight.v4() && g_magelight.v4()->GetDisplaySize) {
+        g_magelight.v4()->GetDisplaySize(&width, &height);
+    }
+    if (height <= 0) {
+        if (auto* state = RE::BSGraphics::State::GetSingleton()) {
+            height = static_cast<std::int32_t>(state->screenHeight);
+        }
+    }
+    if (height <= 0) {
+        height = 1080;
+    }
+    float scale = static_cast<float>(height) / 1080.0f;
+    if (scale < 1.0f) {
+        scale = 1.0f;
+    }
+    if (scale > 3.0f) {
+        scale = 3.0f;
+    }
+    return scale;
+}
+
+void ApplyMagelightScale() {
+    if (!g_magelight || !g_view || !g_magelight.v4()) {
+        return;
+    }
+    const float scale = GameUiScale();
+    if (std::fabs(scale - g_magelightScale) < 0.01f) {
+        return;
+    }
+    auto* api = g_magelight.v4();
+    MAGELIGHT_API::Result result = MAGELIGHT_API::Result::Ok;
+    if (api->hostVersionNumber >= 3107 && api->RebuildViewAtScale && api->QueryCapability &&
+        api->QueryCapability("rebuildscale") == 1) {
+        result = api->RebuildViewAtScale(g_view, scale);
+    } else if (api->SetViewScale) {
+        result = api->SetViewScale(g_view, scale);
+    }
+    if (result == MAGELIGHT_API::Result::Ok) {
+        g_magelightScale = scale;
+        SKSE::log::info("Magelight: масштаб окна Tolmach {:.2f} по высоте игры.", scale);
+    } else {
+        SKSE::log::warn("Magelight не сменил масштаб окна Tolmach: {}", api->GetLastErrorMessage(g_magelight.id()));
+    }
+}
+
+void OnMagelightDomReady(MAGELIGHT_API::ViewId) {
+    PushSnapshot();
+}
+
 void BeginUiMode() {
     g_opening = false;
     if (PrismaReady()) {
@@ -1513,6 +1568,7 @@ void BeginUiMode() {
     if (!g_magelight || !g_view) {
         return;
     }
+    ApplyMagelightScale();
     g_magelight.v4()->ShowView(g_view, true);
     const auto result = g_magelight.v4()->RequestUIMode(g_view, MAGELIGHT_API::kUIModeFlagPause);
     if (result != MAGELIGHT_API::Result::Ok) {
@@ -1585,12 +1641,16 @@ void SetupUi() {
     const auto pageUtf8 = Narrow(page);
     MAGELIGHT_API::MagelightMod::ViewOpts opts;
     opts.fullscreen = true;
+    opts.uiScale = GameUiScale();
+    opts.onDomReady = OnMagelightDomReady;
+    g_magelightScale = opts.uiScale;
     g_view = g_magelight.createView("panel", pageUtf8.c_str(), MAGELIGHT_API::Layer::Panel, opts);
     if (!g_view) {
         g_runtime.diagnostics += std::string("Magelight не создал окно: ") + g_magelight.v4()->GetLastErrorMessage(g_magelight.id()) + "\n";
         return;
     }
     g_magelight.v4()->RegisterJSListenerEx(g_view, "tolmach", OnJs, nullptr);
+    SKSE::log::info("Magelight: окно Tolmach создано с масштабом {:.2f}.", g_magelightScale);
     SetNormalCursor();
 }
 

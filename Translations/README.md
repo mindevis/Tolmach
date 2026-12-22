@@ -2,21 +2,20 @@
 
 Сюда кладутся переводы, которые Tolmach забирает с GitHub.
 
-У каждого мода своя папка. Имя папки может быть любым: плагин ищет перевод по Nexus ID, а не по названию папки.
+У каждого мода своя папка. Имя папки может быть любым: плагин ищет перевод по Nexus ID в имени файла, а не по названию папки.
 
-В папке обязателен файл `mod.json`:
+Перед именем перевода ставится номер мода с Nexus и подчёркивание:
 
-```json
-{"nexusId": 12345}
+```
+272_alternate start - live another life_english_russian.sst
 ```
 
-Рядом лежат файлы перевода: JSON Tolmach, XML xTranslator или SST.
+Подходят JSON Tolmach, XML xTranslator и SST. Разделитель после номера — `_`, `-` или пробел.
 
 Пример:
 
 ```
 Translations/
   Alternate Start/
-    mod.json
-    alternate start - live another life_english_russian.sst
+    272_alternate start - live another life_english_russian.sst
 ```

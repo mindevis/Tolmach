@@ -249,12 +249,13 @@ bool PullTranslations(const std::filesystem::path& root, std::string& status) {
             continue;
         }
         const auto local = root / "cache" / "Translations" / std::filesystem::path(Wide(item.name));
-        std::uint32_t nexusId = 0;
+        bool matched = false;
         for (const auto& file : ParseListing(folderJson)) {
-            if (file.type != "file" || !SafeName(file.name) || file.downloadUrl.empty()) {
+            if (file.type != "file" || !SafeName(file.name) || file.downloadUrl.empty() || !TranslationFile(file.name)) {
                 continue;
             }
-            if (file.name != "mod.json" && !TranslationFile(file.name)) {
+            if (NexusIdFromFileName(file.name) == 0) {
+                status += item.name + "/" + file.name + ": в начале имени нет Nexus ID. ";
                 continue;
             }
             std::string body;
@@ -264,14 +265,10 @@ bool PullTranslations(const std::filesystem::path& root, std::string& status) {
             if (!WriteFile(local / std::filesystem::path(Wide(file.name)), body)) {
                 continue;
             }
-            if (file.name == "mod.json") {
-                nexusId = ReadNexusId(body);
-            } else {
-                ++files;
-            }
+            matched = true;
+            ++files;
         }
-        if (nexusId == 0) {
-            status += item.name + ": в mod.json нет nexusId. ";
+        if (!matched) {
             continue;
         }
         ++folders;
